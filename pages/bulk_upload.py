@@ -16,7 +16,7 @@ core.render_parse_tab(
     mode="new_products",
     subheader="Add New Products",
     caption=(
-        "Paste a raw WhatsApp message listing brand new products to add "
+        "Paste or type a list of brand new products to add "
         "(e.g. \"add new product: Kickboards Large, price 8.50\"). No shop "
         "needed — these are created as new products, not stock updates. Edit "
         "or delete a row in the table below before confirming; nothing is "

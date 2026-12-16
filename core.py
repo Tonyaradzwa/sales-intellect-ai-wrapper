@@ -927,9 +927,9 @@ def _render_paste_textarea(key_prefix):
 
     with st.container(key=pastebox_key):
         paste_text = st.text_area(
-            "Paste WhatsApp message here",
+            "Paste or type stock items and quantities",
             key=f"{key_prefix}_paste_input",
-            placeholder="Paste WhatsApp message here",
+            placeholder="Paste or type stock items and quantities",
             label_visibility="collapsed",
             height=150,
         )
