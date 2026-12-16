@@ -30,7 +30,11 @@ cp .env.example .env    # then fill in SI_API_TOKEN and ANTHROPIC_API_KEY
 ./run.sh
 ```
 
-Open <http://localhost:8501> and click **Refresh Catalog**. This downloads your product list from Sales Intellect and saves a copy, which the app uses to match the lines staff type in. The app doesn't update this copy automatically, so if you add, rename or remove products in Sales Intellect, click Refresh Catalog again. Otherwise those products won't be matched correctly. If parsing fails on a new machine, run `claude` once in this folder to accept its terms, then restart.
+Open <http://localhost:8501> and click **Refresh Catalog**. This downloads your product list from Sales Intellect and saves a copy, which the app uses to match the lines staff type in. The app doesn't update this copy automatically, so if you add, rename or remove products in Sales Intellect, click Refresh Catalog again. Otherwise those products won't be matched correctly.
+
+> **Always click Refresh Catalog after adding or updating a product to keep the caches fresh.**
+
+If parsing fails on a new machine, run `claude` once in this folder to accept its terms, then restart.
 
 ## Architecture
 
