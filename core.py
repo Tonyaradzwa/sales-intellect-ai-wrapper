@@ -304,7 +304,7 @@ def _render_match_rows(
     row_styles = []  # [(css_key, status)] collected for the single style block below
     hidden_count = 0
 
-    for item in items:
+    for row_index, item in enumerate(items):
         rid = item["_rid"]
 
         candidates = item.get("candidates") or []
@@ -390,9 +390,14 @@ def _render_match_rows(
         # blocked) instead of becoming a second row for the same product.
         duplicate_pick = False
         if chosen_id is not None and chosen_id != matched_id:
+            # Rows above this one are read from this pass's edits (their
+            # up-to-date state); only rows below haven't been processed yet,
+            # so only they are read from the previous state. Reading the old
+            # state of rows above made a product a row had just moved off
+            # still look "claimed", flipping labels between reruns.
             claimed_elsewhere = {
-                o.get("matched_product_id") for o in items
-                if o is not item and o.get("matched_product_id")
+                o.get("matched_product_id") for o in items[row_index + 1:]
+                if o.get("matched_product_id")
             } | {e["matched_product_id"] for e in edited_items if e.get("matched_product_id")}
             if chosen_id in claimed_elsewhere:
                 duplicate_pick = True
@@ -415,6 +420,14 @@ def _render_match_rows(
             unmatched_caption = (
                 f"⚠️ {dup_name} is already in this batch — pick a different product or delete this row."
             )
+
+        # The reason an unmatched row is flagged travels with the row, so the
+        # label stays the same across reruns (it used to be dropped here and
+        # fall back to "Not found" on the next rerun) and goes away only once
+        # a valid product is chosen.
+        # (The transient "already in this batch" pick message isn't stored: it
+        # is recomputed each rerun from the dropdown's own state.)
+        carried_flag_reason = item.get("flag_reason") if chosen_id is None else None
 
         if compact:
             if status == "unmatched":
@@ -457,6 +470,7 @@ def _render_match_rows(
             "fields": {},
             "candidates": candidates,
             "exact_match": is_exact,
+            "flag_reason": carried_flag_reason,
             "_pinned": True,
         })
 

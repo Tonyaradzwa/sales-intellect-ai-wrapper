@@ -368,3 +368,28 @@ def test_flagged_rows_stay_on_screen_after_being_fixed_until_deleted(grn_skip_re
     # Only the delete button removes a row.
     at.button(key=f"grn_del_{qty_row_rid}").click().run()
     assert _match_keys(at) == [unmatched_key]
+
+
+def test_duplicate_reason_label_survives_reruns_and_other_row_edits(grn_skip_review):
+    from streamlit.testing.v1 import AppTest
+
+    # Two duplicate-flagged rows plus a missing-qty row.
+    grn_skip_review["parse_items"] = PARSE_DUPLICATE + [PARSE_TWO_FLAGGED[0]]
+    at = _open_goods_received(AppTest)
+    at.text_area(key="grn_paste_input").set_value("anything")
+    at.button(key="grn_submit_btn").click().run()
+    assert not at.exception, at.exception
+
+    def reasons():
+        return sorted(c.value for c in at.caption if "Duplicate match" in c.value or "Not found" in c.value)
+
+    before = reasons()
+    assert len(before) == 3 - 1  # two duplicate rows; the qty row only says "No quantity"
+    assert all("Duplicate match" in r for r in before)
+
+    # Editing the quantity on the third row (an unrelated rerun) must not
+    # turn the duplicate labels into "Not found".
+    other = [s.key.removeprefix("grn_match_") for s in at.selectbox if s.key.startswith("grn_match_")][-1]
+    at.number_input(key=f"grn_qty_{other}").set_value(5).run()
+    assert not at.exception, at.exception
+    assert reasons() == before
