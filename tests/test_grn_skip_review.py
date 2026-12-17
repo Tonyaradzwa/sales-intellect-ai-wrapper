@@ -20,14 +20,18 @@ import client as client_module  # noqa: E402
 
 SHOPS = [{"id": "shop-a", "shop_name": "Branch A"}]
 SUPPLIERS = [{"id": "sup-1", "supplier_name": "Supplier One"}]
-CATALOG_PRODUCTS = [{"product_id": "p1", "name": "Item A1", "code": "A001", "cost": 0}]
+CATALOG_PRODUCTS = [
+    {"product_id": "p1", "name": "Item A1", "code": "A001", "cost": 0},
+    {"product_id": "p2", "name": "Item A2", "code": "A002", "cost": 0},
+    {"product_id": "p3", "name": "Item A3", "code": "A003", "cost": 0},
+]
 
 PARSE_CLEAN = [
     {"raw_text": "Item A1 x5", "matched_product_id": "p1", "quantity": 5,
      "candidates": [], "name": "Item A1", "fields": {}, "code": "A001", "exact_match": True},
-    {"raw_text": "Itme A1 x3 (typo)", "matched_product_id": "p1", "quantity": 3,
-     "candidates": [{"product_id": "p1", "name": "Item A1"}], "name": "Item A1",
-     "fields": {}, "code": "A001", "exact_match": False},
+    {"raw_text": "Itme A2 x3 (typo)", "matched_product_id": "p2", "quantity": 3,
+     "candidates": [{"product_id": "p2", "name": "Item A2"}], "name": "Item A2",
+     "fields": {}, "code": "A002", "exact_match": False},
 ]
 PARSE_DIRTY = PARSE_CLEAN + [
     {"raw_text": "Totally Unknown Thing x2", "matched_product_id": None, "quantity": 2,
@@ -231,7 +235,19 @@ def test_flagged_item_blocks_submit_until_fixed_then_submits_full_batch(grn_skip
     assert submit_btn.disabled is True
 
     # Fix the flag by picking a product.
-    match_selects[0].select(match_selects[0].options[1]).run()
+    # Picking a product already in the batch (Item A1) is rejected: still one
+    # row, still unmatched, Submit stays disabled, and the user is told why.
+    flagged_key = match_selects[0].key
+    match_selects[0].select(next(o for o in match_selects[0].options if "A001" in o)).run()
+    assert not at.exception, at.exception
+    assert len([s for s in at.selectbox if s.key and s.key.startswith("grn_match_")]) == 1
+    assert at.button(key="grn_submit_btn").disabled is True
+    assert any("already in this batch" in c.value for c in at.caption)
+    assert len(grn_skip_review["confirmed"]) == 0
+
+    # Picking a product not yet in the batch resolves the flag.
+    flagged = at.selectbox(key=flagged_key)
+    flagged.select(next(o for o in flagged.options if "A003" in o)).run()
     assert at.button(key="grn_submit_btn").disabled is False
 
     at.button(key="grn_submit_btn").click().run()

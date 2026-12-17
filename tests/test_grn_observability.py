@@ -22,8 +22,8 @@ from test_grn_skip_review import (  # noqa: E402,F401
 PARSE_NO_QTY = [
     {"raw_text": "Item A1 x5", "matched_product_id": "p1", "quantity": 5,
      "candidates": [], "name": "Item A1", "fields": {}, "code": "A001", "exact_match": True},
-    {"raw_text": "Swim Dress Lace Yellow XL", "matched_product_id": "p1", "quantity": None,
-     "candidates": [], "name": "Item A1", "fields": {}, "code": "A001", "exact_match": True},
+    {"raw_text": "Swim Dress Lace Yellow XL", "matched_product_id": "p2", "quantity": None,
+     "candidates": [], "name": "Item A2", "fields": {}, "code": "A002", "exact_match": True},
 ]
 
 

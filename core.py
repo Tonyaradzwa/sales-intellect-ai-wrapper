@@ -201,6 +201,39 @@ def _with_row_ids(items):
     return items
 
 
+def _dedupe_by_product(items):
+    """Drops later rows that match a product an earlier row already matched
+    (a product may appear at most once). Unmatched rows are always kept.
+    Returns (kept, dropped_count)."""
+    seen, kept = set(), []
+    for it in items:
+        pid = it.get("matched_product_id")
+        if pid:
+            if pid in seen:
+                continue
+            seen.add(pid)
+        kept.append(it)
+    return kept, len(items) - len(kept)
+
+
+def _duplicate_product_ids(items):
+    """Product ids matched by more than one row."""
+    seen, dups = set(), set()
+    for it in items:
+        pid = it.get("matched_product_id")
+        if pid:
+            (dups if pid in seen else seen).add(pid)
+    return dups
+
+
+def _product_names(product_ids, items):
+    names = []
+    for it in items:
+        if it.get("matched_product_id") in product_ids and (it.get("name") or "") not in names:
+            names.append(it.get("name") or str(it["matched_product_id"]))
+    return names
+
+
 # Match-status -> (background tint, left-border accent) for the color-coded
 # name field in compact mode. Transparent backgrounds so text stays readable
 # in both light and dark themes. Only unmatched gets highlighted — a
@@ -342,6 +375,20 @@ def _render_match_rows(
             )
 
         chosen_id = ids_ordered[labels_ordered.index(chosen_label)]
+        # A product may only be in the batch once. Rows already matched to it
+        # (shown or hidden) or accepted earlier in this pass own it; picking
+        # it again here is rejected: the row stays unmatched (and submit stays
+        # blocked) instead of becoming a second row for the same product.
+        duplicate_pick = False
+        if chosen_id is not None and chosen_id != matched_id:
+            claimed_elsewhere = {
+                o.get("matched_product_id") for o in items
+                if o is not item and o.get("matched_product_id")
+            } | {e["matched_product_id"] for e in edited_items if e.get("matched_product_id")}
+            if chosen_id in claimed_elsewhere:
+                duplicate_pick = True
+                dup_name = product_lookup.get(chosen_id, {}).get("name") or chosen_label
+                chosen_id = None
         # chosen_id must be set: a duplicate-flagged line keeps exact_match=True
         # but has matched_id cleared, so None == None would wrongly read as
         # "exact" (green, no explanation) whenever the line hit the exact tier.
@@ -355,6 +402,10 @@ def _render_match_rows(
             f"⚠️ {item['flag_reason']}" if item.get("flag_reason")
             else f"⚠️ Not found: “{item.get('raw_text', '')}”"
         )
+        if duplicate_pick:
+            unmatched_caption = (
+                f"⚠️ {dup_name} is already in this batch — pick a different product or delete this row."
+            )
 
         if compact:
             if status == "unmatched":
@@ -691,6 +742,15 @@ def _submit_items(
         return
     if show_supplier_selector and not selected_supplier_id:
         st.session_state[status_key] = "Select a supplier first."
+        return
+    # Last line of defence: no path may ever submit the same product twice.
+    dup_ids = _duplicate_product_ids(items)
+    if dup_ids:
+        st.session_state[items_key] = items
+        st.session_state[status_key] = (
+            "Not submitted: the same product appears more than once ("
+            + ", ".join(_product_names(dup_ids, items)) + "). Remove the duplicate row and try again."
+        )
         return
 
     payload_items = [{k: v for k, v in it.items() if k != "_rid"} for it in items]
@@ -1243,7 +1303,15 @@ def _render_grn_skip_review(
         st.session_state[items_key] = edited_items
 
         unmatched_count = sum(1 for e in edited_items if _grn_flag_reason(e))
-        if _render_submit_whatsapp_row(key_prefix, submit_disabled=bool(unmatched_count)):
+        duplicate_ids = _duplicate_product_ids(edited_items)
+        if duplicate_ids:
+            st.warning(
+                "Duplicate product(s): " + ", ".join(_product_names(duplicate_ids, edited_items))
+                + " — already in this batch. Change or delete the flagged row before submitting."
+            )
+        if _render_submit_whatsapp_row(
+            key_prefix, submit_disabled=bool(unmatched_count) or bool(duplicate_ids),
+        ):
             ui_events.log_submit_clicked(
                 mode=mode, shop_id=selected_shop_id, grn_date=selected_grn_date.isoformat() if selected_grn_date else None,
                 lines=len(edited_items), skip_review=True, view="correction",
@@ -1271,13 +1339,19 @@ def _render_grn_skip_review(
             st.session_state[f"{key_prefix}_confirm_results"] = None
             st.session_state[f"{key_prefix}_grn_copy_text"] = None
             unmatched_count = sum(1 for it in new_items if _grn_flag_reason(it))
-            if unmatched_count:
+            parse_dups = _duplicate_product_ids(new_items)
+            if unmatched_count or parse_dups:
                 st.session_state[items_key] = new_items
                 st.session_state[status_key] = (
                     f"Processed {len(new_items)} item(s), "
                     f"{unmatched_count}/{len(new_items)} item(s) are flagged — "
                     "please fix before proceeding."
                 )
+                if parse_dups:
+                    st.session_state[status_key] += (
+                        " Duplicate product(s) found: "
+                        + ", ".join(_product_names(parse_dups, new_items)) + "."
+                    )
             else:
                 st.session_state[items_key] = []
                 _submit_items(
@@ -1464,11 +1538,17 @@ def render_parse_tab(
                     # (e.g. a GRN posted on another page) in between.
                     st.session_state.pop(f"{key_prefix}_stock_levels", None)
                     st.session_state.pop(f"{key_prefix}_stock_levels_shop", None)
-                existing_items = st.session_state.get(items_key) or []
-                st.session_state[items_key] = existing_items + new_items
+                # Inventory adjustments: every parse starts fresh — rows from
+                # an earlier, unsubmitted parse must not carry over.
+                existing_items = [] if is_inventory_mode else (st.session_state.get(items_key) or [])
+                combined, dropped = _dedupe_by_product(existing_items + new_items)
+                st.session_state[items_key] = combined
                 st.session_state[f"{key_prefix}_confirm_results"] = None
                 st.session_state[f"{key_prefix}_grn_copy_text"] = None
-                st.session_state[status_key] = f"Added {len(new_items)} item(s) — review below."
+                msg = f"Added {len(combined) - len(existing_items)} item(s) — review below."
+                if dropped:
+                    msg += f" Skipped {dropped} duplicate product(s)."
+                st.session_state[status_key] = msg
             loading_ui.clear_busy(read_busy_key, "paste_text", "adjust_mode")
             st.rerun()
         elif is_inventory_mode:
@@ -1603,9 +1683,16 @@ def render_parse_tab(
                         f"Fix {unmatched_count} unmatched item(s) before submitting — "
                         "select a product or delete the row."
                     )
+                duplicate_ids = _duplicate_product_ids(edited_items)
+                if duplicate_ids:
+                    st.warning(
+                        "The same product appears in more than one row — "
+                        "delete or change the duplicate row before submitting."
+                    )
 
                 if st.button(
-                    "Confirm and Submit", key=f"{key_prefix}_confirm_btn", disabled=bool(unmatched_count)
+                    "Confirm and Submit", key=f"{key_prefix}_confirm_btn",
+                    disabled=bool(unmatched_count) or bool(duplicate_ids),
                 ):
                     missing_shop = show_shop_selector and not selected_shop_id and any(
                         e["action"] in ("stock_update", "goods_received") for e in edited_items
