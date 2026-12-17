@@ -321,9 +321,12 @@ def _render_match_rows(
                 f"{item.get('name', matched_id)} "
                 f"({product_lookup.get(matched_id, {}).get('code', '')})"
             )
-        if not option_ids:
-            option_ids = [pid for pid, _ in all_options]
-            option_labels = dict(all_options)
+        # Suggestions first, then the rest of the catalog, so a single
+        # suggestion never locks the user out of picking another product.
+        for pid, label in all_options:
+            if pid not in option_labels:
+                option_ids.append(pid)
+                option_labels[pid] = label
 
         ids_ordered = [None] + option_ids
         labels_ordered = ["— select a product —"] + [option_labels[pid] for pid in option_ids]
@@ -564,9 +567,12 @@ def _render_inventory_rows(items, key_prefix, product_lookup, shop_id):
                 f"{item.get('name', matched_id)} "
                 f"({product_lookup.get(matched_id, {}).get('code', '')})"
             )
-        if not option_ids:
-            option_ids = [pid for pid, _ in all_options]
-            option_labels = dict(all_options)
+        # Suggestions first, then the rest of the catalog, so a single
+        # suggestion never locks the user out of picking another product.
+        for pid, label in all_options:
+            if pid not in option_labels:
+                option_ids.append(pid)
+                option_labels[pid] = label
 
         ids_ordered = [None] + option_ids
         labels_ordered = ["— select a product —"] + [option_labels[pid] for pid in option_ids]
