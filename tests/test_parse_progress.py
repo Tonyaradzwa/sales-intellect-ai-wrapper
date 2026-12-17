@@ -171,3 +171,103 @@ def test_new_products_mode_always_goes_through_the_job_path(monkeypatch, client,
 
     assert resp.status_code == 202
     assert "job_id" in resp.get_json()
+
+
+# Catalog ids by position: p1-p3 brooms, p4-p5 mops, p6 flash drive. "broom"
+# and "mop" are ambiguous (several full-coverage matches), so those lines
+# fall through the fast tiers to the agent; "flash drive" resolves fast.
+_GROUP_REF_CASES = [
+    pytest.param(
+        "no duplicates, one item per line",
+        "mop 2\nflash drive 1\nbroom 3",
+        [("mop 2", "p4"), ("broom 3", "p1")],
+        3, 1,
+        id="no_duplicates_one_item_per_line",
+    ),
+    pytest.param(
+        "duplicate group-reference lines (the original '3 of 1' report)",
+        "broom 2\nflash drive 1\nbroom 3",
+        [("broom 2", "p1"), ("broom 2", "p2"), ("broom 2", "p3"), ("broom 3", "p1")],
+        3, 1,
+        id="duplicate_lines_group_reference",
+    ),
+    pytest.param(
+        "two items from one line, one item from another, distinct products",
+        "broom 2\nmop 1\nflash drive 1",
+        [("broom 2", "p1"), ("broom 2", "p2"), ("mop 1", "p4")],
+        3, 1,
+        id="two_items_in_one_line_one_in_another",
+    ),
+    pytest.param(
+        "nothing resolved by fast tiers; one line expands to several items",
+        "broom 2\nmop 1",
+        [("broom 2", "p1"), ("broom 2", "p2"), ("broom 2", "p3"), ("mop 1", "p4")],
+        2, 0,
+        id="all_lines_via_agent_with_expansion",
+    ),
+]
+
+
+@pytest.mark.parametrize("_desc, text, submissions, expected_total, expected_initial_done", _GROUP_REF_CASES)
+def test_progress_counts_lines_not_items(
+    monkeypatch, client, tmp_path, _desc, text, submissions, expected_total, expected_initial_done,
+):
+    """Regression for "Resolving 3 of 1 remaining item(s)": a group-reference
+    line makes the agent call submit_result once per matching product, so
+    counting items instead of input lines pushed "done" past "total".
+    Progress is counted in lines, so it must stay within [0, total] and
+    finish at total -- whether or not lines are duplicated, and whether or
+    not the item count matches the line count."""
+    handlers = {}
+
+    def fake_tool(name, description, schema):
+        def deco(fn):
+            handlers[name] = fn
+            return fn
+        return deco
+
+    monkeypatch.setattr(server, "tool", fake_tool)
+    monkeypatch.setattr(server, "create_sdk_mcp_server", lambda name, tools: None)
+
+    done_values = []
+    real_update = job_store.update_job
+
+    def spy_update(job_id, **fields):
+        if "done" in fields:
+            done_values.append(fields["done"])
+        return real_update(job_id, **fields)
+
+    monkeypatch.setattr(job_store, "update_job", spy_update)
+
+    async def fake_query(prompt, options):
+        for raw_text, pid in submissions:
+            await handlers["submit_result"](
+                {"raw_text": raw_text, "matched_product_id": pid, "quantity": 1},
+            )
+        return
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(server, "query", fake_query)
+    _set_catalog(
+        monkeypatch,
+        _catalog(
+            ("Broom Red", "B001"), ("Broom Blue", "B002"), ("Broom Green", "B003"),
+            ("Mop Small", "M001"), ("Mop Large", "M002"), ("Flash Drive", "F001"),
+        ),
+        tmp_path,
+    )
+
+    resp = client.post("/parse", json={"text": text, "mode": "goods_received"})
+
+    assert resp.status_code == 202
+    data = resp.get_json()
+    assert data["total"] == expected_total  # input lines, not items
+    assert data["done"] == expected_initial_done
+
+    job = _wait_for_job(data["job_id"])
+    assert job["status"] == "done"
+    assert done_values, "agent should have reported progress"
+    assert all(expected_initial_done <= d <= expected_total for d in done_values), done_values
+    assert done_values == sorted(done_values), "progress should never go backwards"
+    assert job["done"] == expected_total
+    assert len(job["items"]) == len(submissions) + expected_initial_done

@@ -1135,7 +1135,7 @@ def _run_parse_flow(mode, text):
                 time.sleep(1.5)
                 continue
 
-            remaining_done = max(0, job.get("done", 0) - already_resolved)
+            remaining_done = min(remaining_total, max(0, job.get("done", 0) - already_resolved))
             loading_ui.render_progress(
                 progress_box, remaining_done / remaining_total,
                 f"Resolving {remaining_done} of {remaining_total} remaining item(s)…",

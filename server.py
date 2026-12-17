@@ -872,7 +872,7 @@ def _run_parse_agent_remainder(mode, remaining_lines, index, resolved_items, pro
     generate_next_product_code (new_products only), and submit_result
     (schema depends on mode). The agent calls submit_result once per line
     item; each call is captured here, translated into our canonical item
-    schema, and reported via progress_cb(done_count) so a caller (the
+    schema, and reported via progress_cb(lines_handled_by_agent) so a caller (the
     /parse route, via job_store) can expose real "N of M" progress —
     defaults to a no-op so this function stays usable/testable standalone.
 
@@ -891,6 +891,14 @@ def _run_parse_agent_remainder(mode, remaining_lines, index, resolved_items, pro
         # Accumulates search_products results since the last submit_result call,
         # so submit_result can reuse them as `candidates` instead of re-searching.
         pending_candidates = []
+
+        def _report_progress():
+            # Progress is counted in input LINES, not items: one line can
+            # yield several items (a group reference like "broom 2" matching
+            # every broom variant -> one submit_result per product), which
+            # would otherwise push "done" past "total" ("3 of 1 remaining").
+            handled = {c["raw_text"] for c in collected_items}
+            progress_cb(min(len(handled), len(remaining_lines)))
 
         def _merge_candidates(new_results):
             seen = {c["product_id"] for c in pending_candidates}
@@ -955,7 +963,7 @@ def _run_parse_agent_remainder(mode, remaining_lines, index, resolved_items, pro
                         "code": args.get("suggested_product_code"),
                         "exact_match": False,
                     })
-                    progress_cb(len(resolved_items) + len(collected_items))
+                    _report_progress()
                 return {"content": [{"type": "text", "text": "Recorded."}]}
 
             tools.append(submit_result)
@@ -1002,7 +1010,7 @@ def _run_parse_agent_remainder(mode, remaining_lines, index, resolved_items, pro
                         "code": matched["code"] if matched else None,
                         "exact_match": False,
                     })
-                    progress_cb(len(resolved_items) + len(collected_items))
+                    _report_progress()
                     _cache_match(
                         _split_trailing_quantity(args["raw_text"])["name_query"],
                         [collected_items[-1]],
@@ -1065,7 +1073,7 @@ def _run_parse_agent_remainder(mode, remaining_lines, index, resolved_items, pro
                         "code": matched["code"] if matched else None,
                         "exact_match": False,
                     })
-                    progress_cb(len(resolved_items) + len(collected_items))
+                    _report_progress()
                     _cache_match(
                         _split_trailing_quantity(args["raw_text"])["name_query"],
                         [collected_items[-1]],
@@ -1191,12 +1199,15 @@ def parse():
         # this request/gunicorn worker for however long the agent takes.
         job_store.cleanup_stale_jobs()
         job_id = uuid.uuid4().hex
-        total = len(resolved_items) + len(remaining_lines)
-        job_store.create_job(job_id, total=total, kind="parse", done=len(resolved_items))
+        # Count in input lines, not items: a single line can resolve to
+        # several items (group references), so item counts can exceed lines.
+        total = len([ln for ln in text.splitlines() if ln.strip()])
+        lines_resolved = total - len(remaining_lines)
+        job_store.create_job(job_id, total=total, kind="parse", done=lines_resolved)
         timing.log("parse_job_created", job_id=job_id, total=total, resolved_so_far=len(resolved_items))
 
         def progress_cb(n):
-            job_store.update_job(job_id, done=n)
+            job_store.update_job(job_id, done=min(total, lines_resolved + n))
 
         attempt_id = events.current("attempt_id")
 
@@ -1210,7 +1221,7 @@ def parse():
                     )
                     items = _assign_codes(items, catalog, reserve_existing_item_codes=True)
                     items = _flag_duplicate_matches(items)
-                    job_store.update_job(job_id, status="done", items=items, done=len(items))
+                    job_store.update_job(job_id, status="done", items=items, done=total)
                     timing.log("parse_job_done", job_id=job_id, items_returned=len(items))
                 except Exception as e:
                     timing.log("parse_job_failed", job_id=job_id, error=str(e))
@@ -1219,7 +1230,7 @@ def parse():
         threading.Thread(target=_background, daemon=True).start()
         timing.log("PARSE REQUEST RESULT (job spawned)", job_id=job_id, total=total)
 
-    return jsonify({"job_id": job_id, "total": total, "done": len(resolved_items)}), 202
+    return jsonify({"job_id": job_id, "total": total, "done": lines_resolved}), 202
 
 
 @app.route("/job/status/<job_id>", methods=["GET"])
