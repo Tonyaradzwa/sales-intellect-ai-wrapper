@@ -1263,6 +1263,10 @@ def _render_grn_skip_review(
             st.session_state[status_key] = f"Couldn't process that: {error}"
         else:
             new_items = _with_row_ids(new_items)
+            # A new submission starts here — drop the previous GRN's
+            # "submitted successfully" block and WhatsApp copy text.
+            st.session_state[f"{key_prefix}_confirm_results"] = None
+            st.session_state[f"{key_prefix}_grn_copy_text"] = None
             unmatched_count = sum(1 for it in new_items if _grn_flag_reason(it))
             if unmatched_count:
                 st.session_state[items_key] = new_items
