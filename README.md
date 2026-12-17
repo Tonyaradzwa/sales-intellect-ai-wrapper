@@ -79,7 +79,7 @@ Running the app on your own computer can be inconvenient to non-technical staff,
 
 1. Open an [issue](https://github.com/Tonyaradzwa/sales-intellect-ai-wrapper/issues) describing the bug or idea.
 2. Fork the repo and create a branch.
-3. Make your change and run the tests: `pip install -r requirements-dev.txt && SI_API_TOKEN=dummy pytest`
+3. Make your change and run the tests: `pip install -r requirements-dev.txt && SI_API_TOKEN=dummy pytest`. The dummy token is only there so the server module can load; the tests never call the real API.
 4. Open a pull request into `main` (e.g. "Fixes #12").
 
 Never commit `.env` or real keys. Planned work is listed in the TODO section of [LOGGING.md](LOGGING.md).
