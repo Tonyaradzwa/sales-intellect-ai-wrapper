@@ -342,7 +342,10 @@ def _render_match_rows(
             )
 
         chosen_id = ids_ordered[labels_ordered.index(chosen_label)]
-        is_exact = bool(item.get("exact_match")) and chosen_id == matched_id
+        # chosen_id must be set: a duplicate-flagged line keeps exact_match=True
+        # but has matched_id cleared, so None == None would wrongly read as
+        # "exact" (green, no explanation) whenever the line hit the exact tier.
+        is_exact = bool(item.get("exact_match")) and chosen_id is not None and chosen_id == matched_id
         status = "exact" if is_exact else ("unmatched" if chosen_id is None else "fuzzy")
         # Duplicate-match flags come with their own explanation (which other
         # line(s) matched the same product) instead of the generic "not

@@ -245,3 +245,59 @@ def test_flagged_item_blocks_submit_until_fixed_then_submits_full_batch(grn_skip
     assert at.session_state["grn_status_message"] is None
     assert [t.value for t in at.toast] == ["Submitted GRN with 3 item(s)."]
     assert at.session_state["grn_parsed_items"] == []
+
+
+PARSE_DUPLICATE = [
+    # Server-side duplicate flagging (server._flag_duplicate_matches) clears
+    # matched_product_id but leaves exact_match=True on exact-tier lines.
+    {"raw_text": "Item A1 2", "matched_product_id": None, "quantity": 2,
+     "candidates": [], "name": "Item A1", "fields": {}, "code": "A001", "exact_match": True,
+     "flag_reason": "Duplicate match \u2014 also matched by \u201cItem A1 1\u201d"},
+    {"raw_text": "Item A1 1", "matched_product_id": None, "quantity": 1,
+     "candidates": [], "name": "Item A1", "fields": {}, "code": "A001", "exact_match": True,
+     "flag_reason": "Duplicate match \u2014 also matched by \u201cItem A1 2\u201d"},
+]
+
+
+def _open_goods_received(AppTest):
+    at = AppTest.from_file(str(APP_DIR / "app.py"))
+    at.run()
+    at.switch_page("pages/goods_received.py")
+    at.run()
+    _start(at)
+    return at
+
+
+def test_duplicate_flagged_exact_lines_show_their_reason(grn_skip_review):
+    from streamlit.testing.v1 import AppTest
+
+    grn_skip_review["parse_items"] = PARSE_DUPLICATE
+    at = _open_goods_received(AppTest)
+    at.text_area(key="grn_paste_input").set_value("anything")
+    at.button(key="grn_submit_btn").click().run()
+    assert not at.exception, at.exception
+
+    assert len(grn_skip_review["confirmed"]) == 0
+    captions = [c.value for c in at.caption]
+    assert any("also matched by \u201cItem A1 1\u201d" in c for c in captions)
+    assert any("also matched by \u201cItem A1 2\u201d" in c for c in captions)
+    assert at.button(key="grn_submit_btn").disabled is True
+
+
+def test_previous_submission_results_are_cleared_when_next_batch_is_parsed(grn_skip_review):
+    from streamlit.testing.v1 import AppTest
+
+    grn_skip_review["parse_items"] = PARSE_CLEAN
+    at = _open_goods_received(AppTest)
+    at.text_area(key="grn_paste_input").set_value("first")
+    at.button(key="grn_submit_btn").click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["grn_confirm_results"]
+
+    grn_skip_review["parse_items"] = PARSE_DIRTY
+    at.text_area(key="grn_paste_input").set_value("second")
+    at.button(key="grn_submit_btn").click().run()
+    assert not at.exception, at.exception
+
+    assert not at.session_state["grn_confirm_results"]
+    assert not [s for s in at.success if "submitted successfully" in s.value]
