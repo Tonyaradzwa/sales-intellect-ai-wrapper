@@ -317,3 +317,54 @@ def test_previous_submission_results_are_cleared_when_next_batch_is_parsed(grn_s
 
     assert not at.session_state["grn_confirm_results"]
     assert not [s for s in at.success if "submitted successfully" in s.value]
+
+
+PARSE_TWO_FLAGGED = [
+    # Exact match, but the delivery note gave no quantity -> flagged.
+    {"raw_text": "Item A1", "matched_product_id": "p1", "quantity": None,
+     "candidates": [], "name": "Item A1", "fields": {}, "code": "A001", "exact_match": True},
+    # No match at all -> flagged.
+    {"raw_text": "Item Z 2", "matched_product_id": None, "quantity": 2,
+     "candidates": [], "name": "", "fields": {}, "code": None},
+    # Clean line, trusted and never shown.
+    {"raw_text": "Item A2 3", "matched_product_id": "p2", "quantity": 3,
+     "candidates": [], "name": "Item A2", "fields": {}, "code": "A002", "exact_match": True},
+]
+
+
+def _match_keys(at):
+    return [s.key for s in at.selectbox if s.key and s.key.startswith("grn_match_")]
+
+
+def test_flagged_rows_stay_on_screen_after_being_fixed_until_deleted(grn_skip_review):
+    from streamlit.testing.v1 import AppTest
+
+    grn_skip_review["parse_items"] = PARSE_TWO_FLAGGED
+    at = _open_goods_received(AppTest)
+    at.text_area(key="grn_paste_input").set_value("anything")
+    at.button(key="grn_submit_btn").click().run()
+    assert not at.exception, at.exception
+
+    keys = _match_keys(at)
+    assert len(keys) == 2
+    qty_row_rid = keys[0].removeprefix("grn_match_")
+    unmatched_key = keys[1]
+
+    # Typing the missing quantity fixes row 1 ...
+    at.number_input(key=f"grn_qty_{qty_row_rid}").set_value(4).run()
+    assert not at.exception, at.exception
+    assert _match_keys(at) == keys
+
+    # ... and interacting with a different row must not make it disappear.
+    flagged = at.selectbox(key=unmatched_key)
+    flagged.select(next(o for o in flagged.options if "A003" in o)).run()
+    assert not at.exception, at.exception
+    assert _match_keys(at) == keys
+
+    # Any further rerun still keeps both rows, even though both are now clean.
+    at.button(key="grn_submit_btn").run()
+    assert _match_keys(at) == keys
+
+    # Only the delete button removes a row.
+    at.button(key=f"grn_del_{qty_row_rid}").click().run()
+    assert _match_keys(at) == [unmatched_key]

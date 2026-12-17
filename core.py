@@ -339,7 +339,13 @@ def _render_match_rows(
 
         missing_qty = action == "goods_received" and item.get("quantity") is None
 
-        if compact and backend_status in hide_statuses and not missing_qty:
+        # A row that has ever been shown for review is pinned: once on screen
+        # it stays until its delete button is clicked. Without this, fixing a
+        # row (picking a product, typing the missing qty) turned it into an
+        # "exact"/"fuzzy" row on the next rerun and it vanished.
+        pinned = bool(item.get("_pinned"))
+
+        if compact and backend_status in hide_statuses and not missing_qty and not pinned:
             # Trusted as-is — still included in the submitted payload, just
             # not rendered, so there's nothing to review.
             hidden_count += 1
@@ -451,6 +457,7 @@ def _render_match_rows(
             "fields": {},
             "candidates": candidates,
             "exact_match": is_exact,
+            "_pinned": True,
         })
 
     if row_styles:
